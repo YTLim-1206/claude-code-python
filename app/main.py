@@ -18,46 +18,63 @@ def main():
         raise RuntimeError("OPENROUTER_API_KEY is not set")
 
     client = OpenAI(api_key=API_KEY, base_url=BASE_URL)
-
-    chat = client.chat.completions.create(
-        model="anthropic/claude-haiku-4.5",
-        messages=[{"role": "user", "content": args.p}],
-        tools=[
-            {
-                "type": "function",
-                "function": {
-                    "name": "Read",
-                    "description": "Read and return the contents of a file",
-                    "parameters": {
-                        "type": "object",
-                        "properties": {
-                            "file_path": {
-                                "type": "string",
-                                "description": "The path to the file to read",
-                            }
+    messages = [{"role": "user", "content": args.p}]
+    while True: 
+        chat = client.chat.completions.create(
+            model="anthropic/claude-haiku-4.5",
+            messages=messages,
+            tools=[
+                {
+                    "type": "function",
+                    "function": {
+                        "name": "Read",
+                        "description": "Read and return the contents of a file",
+                        "parameters": {
+                            "type": "object",
+                            "properties": {
+                                "file_path": {
+                                    "type": "string",
+                                    "description": "The path to the file to read",
+                                }
+                            },
+                            "required": ["file_path"],
                         },
-                        "required": ["file_path"],
                     },
-                },
-            }
-        ],
-    )
+                }
+            ],
+        )
 
-    if not chat.choices or len(chat.choices) == 0:
-        raise RuntimeError("no choices in response")
+        if not chat.choices or len(chat.choices) == 0:
+            raise RuntimeError("no choices in response")
 
     # You can use print statements as follows for debugging, they'll be visible when running tests.
-    print("Logs from your program will appear here!", file=sys.stderr)
+        print("Logs from your program will appear here!", file=sys.stderr)
 
-    tool_calls = chat.choices[0].message.tool_calls or []
-    if tool_calls: 
-        for tc in tool_calls: 
-            args = json.loads(tc.function.arguments)
-            if tc.function.name == "Read": 
-                with open(args["file_path"]) as f: 
-                    print(f.read())
-    elif chat.choices[0].message.content is not None: 
-        print(chat.choices[0].message.content)
+        message = chat.choices[0].message
+        message_dict = {"role": message.role, 
+                        "content": message.content}
+        tool_calls = message.tool_calls or []
+        if tool_calls: 
+            for tc in tool_calls: 
+                message_dict["tool_calls"] = [
+                    {"id": tc.id,
+                     "type": tc.type,
+                     "function": {
+                         "name": tc.function.name, 
+                         "arguments": tc.function.arguments
+                     }}
+                ]
+                messages.append(message_dict)
+                args = json.loads(tc.function.arguments)
+                if tc.function.name == "Read": 
+                    with open(args["file_path"]) as f: 
+                        messages.append(
+                            {"role": "tool",
+                             "tool_call_id": tc.id,
+                             "content": f.read()}
+                        )
+        elif message.content is not None: 
+            print(message.content)
 
 
 if __name__ == "__main__":
