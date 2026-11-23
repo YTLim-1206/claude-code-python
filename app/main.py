@@ -49,8 +49,9 @@ def main():
     # You can use print statements as follows for debugging, they'll be visible when running tests.
     print("Logs from your program will appear here!", file=sys.stderr)
 
-    if chat.choices[0].message.tool_calls or []: 
-        for tc in chat.choices[0].message.tool_calls or []: 
+    tool_calls = chat.choices[0].message.tool_calls or []
+    if tool_calls: 
+        for tc in tool_calls: 
             args = json.loads(tc.function.arguments)
             if tc.function.name == "Read": 
                 with open(args["file_path"]) as f: 
