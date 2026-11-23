@@ -55,26 +55,29 @@ def main():
                         "content": message.content}
         tool_calls = message.tool_calls or []
         if tool_calls: 
+            message_dict["tool_calls"] = [
+                {"id": tc.id,
+                    "type": tc.type,
+                    "function": {
+                        "name": tc.function.name, 
+                        "arguments": tc.function.arguments
+                    }}for tc in tool_calls
+            ]
+            messages.append(message_dict)
             for tc in tool_calls: 
-                message_dict["tool_calls"] = [
-                    {"id": tc.id,
-                     "type": tc.type,
-                     "function": {
-                         "name": tc.function.name, 
-                         "arguments": tc.function.arguments
-                     }}
-                ]
-                messages.append(message_dict)
-                args = json.loads(tc.function.arguments)
+                tc_args = json.loads(tc.function.arguments)
                 if tc.function.name == "Read": 
-                    with open(args["file_path"]) as f: 
+                    with open(tc_args["file_path"]) as f: 
                         messages.append(
                             {"role": "tool",
-                             "tool_call_id": tc.id,
-                             "content": f.read()}
+                                "tool_call_id": tc.id,
+                                "content": f.read()}
                         )
-        elif message.content is not None: 
-            print(message.content)
+        else: 
+            messages.append(message_dict)
+            if message.content is not None: 
+                print(message.content)
+            break
 
 
 if __name__ == "__main__":
