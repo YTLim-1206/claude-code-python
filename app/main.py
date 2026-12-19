@@ -8,6 +8,47 @@ from openai import OpenAI
 API_KEY = os.getenv("OPENROUTER_API_KEY")
 BASE_URL = os.getenv("OPENROUTER_BASE_URL", default="https://openrouter.ai/api/v1")
 
+TOOLS = [
+    {
+        "type": "function",
+        "function": {
+            "name": "Read",
+            "description": "Read and return the contents of a file",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "file_path": {
+                        "type": "string",
+                        "description": "The path to the file to read",
+                    }
+                },
+                "required": ["file_path"],
+            },
+        },
+    }, 
+    {
+        "type": "function",
+        "function": {
+            "name": "Write",
+            "description": "Write content to a file",
+            "parameters": {
+                "type": "object",
+                "required": ["file_path", "content"],
+                "properties": {
+                    "file_path": {
+                    "type": "string",
+                    "description": "The path of the file to write to"
+                    },
+                "content": {
+                    "type": "string",
+                    "description": "The content to write to the file"
+                    }
+                }, 
+                "required": ["file_path"],
+            },
+        },
+    },
+]
 
 def main():
     p = argparse.ArgumentParser()
@@ -19,29 +60,12 @@ def main():
 
     client = OpenAI(api_key=API_KEY, base_url=BASE_URL)
     messages = [{"role": "user", "content": args.p}]
+
     while True: 
         chat = client.chat.completions.create(
             model="anthropic/claude-haiku-4.5",
             messages=messages,
-            tools=[
-                {
-                    "type": "function",
-                    "function": {
-                        "name": "Read",
-                        "description": "Read and return the contents of a file",
-                        "parameters": {
-                            "type": "object",
-                            "properties": {
-                                "file_path": {
-                                    "type": "string",
-                                    "description": "The path to the file to read",
-                                }
-                            },
-                            "required": ["file_path"],
-                        },
-                    },
-                }
-            ],
+            tools=TOOLS,
         )
 
         if not chat.choices or len(chat.choices) == 0:
@@ -70,9 +94,22 @@ def main():
                     with open(tc_args["file_path"]) as f: 
                         messages.append(
                             {"role": "tool",
-                                "tool_call_id": tc.id,
-                                "content": f.read()}
+                             "tool_call_id": tc.id,
+                             "content": f.read()}
                         )
+                elif tc.function.name == "Write": 
+                    file_path = tc_args["file_path"]
+                    parent = os.path.dirname(file_path)
+                    if parent: 
+                        os.makedirs(parent, exist_ok=True)
+                    # or else crash when file_path is "app/notes.txt" and app/ does not exists
+                    with open(file_path, "w") as f: 
+                        f.write(tc_args["content"])
+                    messages.append(
+                        {"role": "tool", 
+                         "tool_call_id": tc.id, 
+                         "content": f"Wrote {file_path}"}
+                    )
         else: 
             messages.append(message_dict)
             if message.content is not None: 
