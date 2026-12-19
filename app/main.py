@@ -2,6 +2,7 @@ import argparse
 import os
 import sys
 import json
+import subprocess
 
 from openai import OpenAI
 
@@ -48,7 +49,44 @@ TOOLS = [
             },
         },
     },
+    {
+        "type": "function",
+        "function": {
+            "name": "Bash",
+            "description": "Execute a shell command",
+            "parameters": {
+                "type": "object",
+                "required": ["command"],
+                "properties": {
+                    "command": {
+                    "type": "string",
+                    "description": "The command to execute"
+                    }
+                }
+            }
+        }
+    },
 ]
+
+def run_bash(command: str, timeout: int = 60) -> str: 
+    try: 
+        process = subprocess.run(
+            command, 
+            shell=True, 
+            capture_output=True, 
+            text=True, 
+            timeout=timeout, 
+        )
+    except subprocess.TimeoutExpired as exc: 
+        partial = ((exc.stdout or "") + (exc.stderr or "")).strip()
+        return f"Command timed out after {timeout}s.\n{partial}".strip()
+    except Exception as exc: 
+        return f"Error executing command: {exc}"
+    
+    output = (process.stdout or "") + (process.stderr or "")
+    if process.returncode != 0: 
+        return f"Command exited with status {process.returncode}.\n{output}".strip()
+    return output
 
 def main():
     p = argparse.ArgumentParser()
@@ -89,15 +127,16 @@ def main():
             ]
             messages.append(message_dict)
             for tc in tool_calls: 
+                name = tc.function.name
                 tc_args = json.loads(tc.function.arguments)
-                if tc.function.name == "Read": 
+                if name == "Read": 
                     with open(tc_args["file_path"]) as f: 
                         messages.append(
                             {"role": "tool",
                              "tool_call_id": tc.id,
                              "content": f.read()}
                         )
-                elif tc.function.name == "Write": 
+                elif name == "Write": 
                     file_path = tc_args["file_path"]
                     parent = os.path.dirname(file_path)
                     if parent: 
@@ -110,6 +149,19 @@ def main():
                          "tool_call_id": tc.id, 
                          "content": f"Wrote {file_path}"}
                     )
+                elif name == "Bash": 
+                    result = run_bash(tc_args["command"])
+                    messages.append(
+                                    {"role": "tool", 
+                                     "tool_call_id": tc.id, 
+                                     "content": result}
+                                    )
+                else: 
+                    messages.append(
+                                    {"role": "tool", 
+                                     "tool_call_id": tc.id, 
+                                     "content": f"Unknown tool: {name}"}
+                                    )
         else: 
             messages.append(message_dict)
             if message.content is not None: 
