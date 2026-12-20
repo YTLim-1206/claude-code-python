@@ -93,7 +93,7 @@ def build_skills_prompt() -> str:
                 fm, _ = parse_skill_md(subdir/"SKILL.md") # avoid error in testing state where there is no folder present in SKILL.md
             except FileNotFoundError: 
                 continue
-            prompt += f"\n- {fm["name"]: {fm["description"]}}"
+            prompt += f"\n- {fm["name"]}: {fm["description"]}"
     return prompt
 
 def run_bash(command: str, timeout: int = 60) -> str: 
@@ -133,7 +133,7 @@ def main():
     client = OpenAI(api_key=API_KEY, base_url=BASE_URL)
     messages = [
         {"role": "system", "content": build_skills_prompt()}, 
-        {"role": "user", "content": args.p}
+        {"role": "user", "content": user_prompt}
     ]
 
     while True: 
