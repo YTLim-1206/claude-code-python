@@ -3,6 +3,7 @@ import os
 import sys
 import json
 import subprocess
+from pathlib import Path
 
 from openai import OpenAI
 
@@ -45,7 +46,6 @@ TOOLS = [
                     "description": "The content to write to the file"
                     }
                 }, 
-                "required": ["file_path"],
             },
         },
     },
@@ -67,6 +67,34 @@ TOOLS = [
         }
     },
 ]
+
+def parse_skill_md(path: Path) -> tuple[dict[str, str], str]: 
+    text = path.read_text()
+    if not text.startswith("---"): 
+        return {}, text.strip()
+    parts = text.split("---", 2)
+    if len(parts) < 3: 
+        return {}, text.strip()
+    frontmatter: dict[str, str] = {}
+    for line in parts[1].splitlines(): 
+        if ":" in line: 
+            key, value = line.split(":", 1)
+            frontmatter[key.strip()] = value.strip()
+    return frontmatter, parts[2].strip()
+
+def build_skills_prompt() -> str: 
+    prompt = "You have access to the following skills: \n"
+    skills_dir = Path(".claude/skills")
+    if skills_dir.is_dir(): 
+        for subdir in sorted(skills_dir.iterdir()): 
+            if not subdir.is_dir(): # avoid error if SKILL.md have contains README file rather than skill folder
+                continue
+            try: 
+                fm, _ = parse_skill_md(subdir/"SKILL.md") # avoid error in testing state where there is no folder present in SKILL.md
+            except FileNotFoundError: 
+                continue
+            prompt += f"\n- {fm["name"]: {fm["description"]}}"
+    return prompt
 
 def run_bash(command: str, timeout: int = 60) -> str: 
     try: 
@@ -96,8 +124,17 @@ def main():
     if not API_KEY:
         raise RuntimeError("OPENROUTER_API_KEY is not set")
 
+    user_prompt = args.p
+    if user_prompt.startswith("/"): 
+        skill_name = user_prompt[1:].split(maxsplit=1)[0]
+        skill_md_path = Path(".claude/skills") / skill_name / "SKILL.md"
+        _, user_prompt = parse_skill_md(skill_md_path)
+
     client = OpenAI(api_key=API_KEY, base_url=BASE_URL)
-    messages = [{"role": "user", "content": args.p}]
+    messages = [
+        {"role": "system", "content": build_skills_prompt()}, 
+        {"role": "user", "content": args.p}
+    ]
 
     while True: 
         chat = client.chat.completions.create(
@@ -109,7 +146,7 @@ def main():
         if not chat.choices or len(chat.choices) == 0:
             raise RuntimeError("no choices in response")
 
-    # You can use print statements as follows for debugging, they'll be visible when running tests.
+        # You can use print statements as follows for debugging, they'll be visible when running tests.
         print("Logs from your program will appear here!", file=sys.stderr)
 
         message = chat.choices[0].message
