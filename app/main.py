@@ -125,23 +125,29 @@ def main():
         raise RuntimeError("OPENROUTER_API_KEY is not set")
 
     user_prompt = args.p
-    if user_prompt.startswith("/"): 
-        parts = user_prompt[1:].split(maxsplit=1)
-        skill_name = parts[0]
-        args_str = parts[1] if len(parts) > 1 else ""
-        tokens = args_str.split()
+    tokens = user_prompt.split()
+    bodies: list[str] = []
 
-        skill_md_path = Path(".claude/skills") / skill_name / "SKILL.md"
+    i=0
+    while i < len(tokens) and tokens[i].startswith("/"): 
+        skill_md_path = Path(".claude/skills") / tokens[i][1:] / "SKILL.md"
+        if not skill_md_path.is_file(): 
+            break
         _, body = parse_skill_md(skill_md_path)
-        for i in range(len(tokens)): 
-            body = body.replace(f"$ARGUMENTS[{i}]", tokens[i]).replace(f"${i}", tokens[i])
-        user_prompt = body.replace("$ARGUMENTS", args_str)
+        bodies.append(body)
+        i += 1
+    args_str = " ".join(tokens[i:])
+    args_tokens = tokens[i:]
 
     client = OpenAI(api_key=API_KEY, base_url=BASE_URL)
-    messages = [
-        {"role": "system", "content": build_skills_prompt()}, 
-        {"role": "user", "content": user_prompt}
-    ]
+    messages = [{"role": "system", "content": build_skills_prompt()}]
+    if bodies: 
+        for body in bodies: 
+            for i, token in enumerate(args_tokens): 
+                body = body.replace(f"$ARGUMENTS[{i}]", token).replace(f"${i}", token)
+            messages.append({"role": "user", "content": body.replace("$ARGUMENTS", args_str)})
+    else: 
+        messages.append({"role": "user", "content": user_prompt})
 
     while True: 
         chat = client.chat.completions.create(
