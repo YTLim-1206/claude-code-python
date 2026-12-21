@@ -126,9 +126,16 @@ def main():
 
     user_prompt = args.p
     if user_prompt.startswith("/"): 
-        skill_name = user_prompt[1:].split(maxsplit=1)[0]
+        parts = user_prompt[1:].split(maxsplit=1)
+        skill_name = parts[0]
+        args_str = parts[1] if len(parts) > 1 else ""
+        tokens = args_str.split()
+
         skill_md_path = Path(".claude/skills") / skill_name / "SKILL.md"
-        _, user_prompt = parse_skill_md(skill_md_path)
+        _, body = parse_skill_md(skill_md_path)
+        for i in range(len(tokens)): 
+            body = body.replace(f"$ARGUMENTS[{i}]", tokens[i]).replace(f"${i}", tokens[i])
+        user_prompt = body.replace("$ARGUMENTS", args_str)
 
     client = OpenAI(api_key=API_KEY, base_url=BASE_URL)
     messages = [
