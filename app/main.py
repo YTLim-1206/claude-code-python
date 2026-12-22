@@ -66,6 +66,21 @@ TOOLS = [
             }
         }
     },
+    {
+        "type": "function",
+        "function": {
+            "name": "Skill",
+            "description": "Load a skill's instructions into the conversation",
+            "parameters": {
+                "type": "object",
+                "required": ["name"],
+                "properties": {
+                "name": { "type": "string", "description": "The name of the skill to use" },
+                "args": { "type": "string", "description": "Optional arguments for the skill" }
+                }
+            }
+        }
+    },
 ]
 
 def parse_skill_md(path: Path) -> tuple[dict[str, str], str]: 
@@ -93,8 +108,30 @@ def build_skills_prompt() -> str:
                 fm, _ = parse_skill_md(subdir/"SKILL.md") # avoid error in testing state where there is no folder present in SKILL.md
             except FileNotFoundError: 
                 continue
-            prompt += f"\n- {fm["name"]}: {fm["description"]}"
+            skill_name = fm.get("name", subdir.name)
+            skill_desc = fm.get("description", "")
+            prompt += f"\n- {skill_name}: {skill_desc}"
+    prompt += (
+        "\n\nIf a skill matches the user's request, call the Skill tool with its name\n"
+        "and follow the instructions it returns. "
+    )
     return prompt
+
+def load_skill(skill_name: str, args_str: str = "") -> str: 
+    skill_dir = Path(".claude/skills") / skill_name
+    skill_md_path = skill_dir / "SKILL.md"
+    if not skill_md_path.is_file(): 
+        return f"Skill not found: {skill_name}"
+    _, body = parse_skill_md(skill_md_path)
+    args_tokens = args_str.split() if args_str else []
+    for idx, token in enumerate(args_tokens): 
+        body = body.replace(f"$ARGUMENTS[{idx}]", token).replace(f"${idx}", token)
+    resolved_body = body.replace("$ARGUMENTS", args_str)
+    header = (
+        f"Skill: {skill_name} (located at {skill_dir})\n"
+        "Paths in the instructions below are relative to that folder. \n\n"
+    )
+    return header + resolved_body
 
 def run_bash(command: str, timeout: int = 60) -> str: 
     try: 
@@ -126,26 +163,23 @@ def main():
 
     user_prompt = args.p
     tokens = user_prompt.split()
-    bodies: list[str] = []
+    invoked = []
 
     i=0
     while i < len(tokens) and tokens[i].startswith("/"): 
-        skill_md_path = Path(".claude/skills") / tokens[i][1:] / "SKILL.md"
+        skill_name = tokens[i][1:]
+        skill_md_path = Path(".claude/skills") / skill_name / "SKILL.md"
         if not skill_md_path.is_file(): 
             break
-        _, body = parse_skill_md(skill_md_path)
-        bodies.append(body)
+        invoked.append(skill_name)
         i += 1
     args_str = " ".join(tokens[i:])
-    args_tokens = tokens[i:]
 
     client = OpenAI(api_key=API_KEY, base_url=BASE_URL)
     messages = [{"role": "system", "content": build_skills_prompt()}]
-    if bodies: 
-        for body in bodies: 
-            for i, token in enumerate(args_tokens): 
-                body = body.replace(f"$ARGUMENTS[{i}]", token).replace(f"${i}", token)
-            messages.append({"role": "user", "content": body.replace("$ARGUMENTS", args_str)})
+    if invoked: 
+        for skill_name, _, _ in invoked: 
+            messages.append({"role": "user", "content": load_skill(skill_name, args_str)})
     else: 
         messages.append({"role": "user", "content": user_prompt})
 
@@ -202,15 +236,22 @@ def main():
                 elif name == "Bash": 
                     result = run_bash(tc_args["command"])
                     messages.append(
-                                    {"role": "tool", 
-                                     "tool_call_id": tc.id, 
-                                     "content": result}
-                                    )
+                        {"role": "tool", 
+                         "tool_call_id": tc.id, 
+                         "content": result}
+                    )
+                elif name == "Skill": 
+                    result = load_skill(tc_args["name"], tc_args.get("args", ""))
+                    messages.append(
+                        {"role": "tool", 
+                         "tool_call_id": tc.id, 
+                         "content": result}
+                    )
                 else: 
                     messages.append(
-                                    {"role": "tool", 
-                                     "tool_call_id": tc.id, 
-                                     "content": f"Unknown tool: {name}"}
+                        {"role": "tool", 
+                         "tool_call_id": tc.id, 
+                         "content": f"Unknown tool: {name}"}
                                     )
         else: 
             messages.append(message_dict)
