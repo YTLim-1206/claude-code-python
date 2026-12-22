@@ -214,12 +214,20 @@ def main():
                 name = tc.function.name
                 tc_args = json.loads(tc.function.arguments)
                 if name == "Read": 
-                    with open(tc_args["file_path"]) as f: 
+                    file_path = tc_args["file_path"]
+                    if os.path.isdir(file_path): 
                         messages.append(
-                            {"role": "tool",
-                             "tool_call_id": tc.id,
-                             "content": f.read()}
+                            {"role": "tool", 
+                             "tool_call_id": tc.id, 
+                             "content": f"Error: {file_path} is a directory, not a file"}
                         )
+                    else: 
+                        with open(file_path) as f: 
+                            messages.append(
+                                {"role": "tool",
+                                "tool_call_id": tc.id,
+                                "content": f.read()}
+                            )
                 elif name == "Write": 
                     file_path = tc_args["file_path"]
                     parent = os.path.dirname(file_path)
