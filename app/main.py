@@ -178,7 +178,7 @@ def main():
     client = OpenAI(api_key=API_KEY, base_url=BASE_URL)
     messages = [{"role": "system", "content": build_skills_prompt()}]
     if invoked: 
-        for skill_name, _, _ in invoked: 
+        for skill_name in invoked: 
             messages.append({"role": "user", "content": load_skill(skill_name, args_str)})
     else: 
         messages.append({"role": "user", "content": user_prompt})
