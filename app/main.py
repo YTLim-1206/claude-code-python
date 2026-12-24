@@ -288,6 +288,10 @@ def main():
     else: 
         messages.append({"role": "user", "content": user_prompt})
 
+    final_output = run_agent_loop(client, messages, tools=TOOLS)
+    if final_output: 
+        print(final_output)
+
 
 if __name__ == "__main__":
     main()
