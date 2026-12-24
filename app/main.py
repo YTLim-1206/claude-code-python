@@ -254,9 +254,10 @@ def run_agent_loop(client, messages, tools) -> str:
                                     )
         else: 
             messages.append(message_dict)
-            if message.content is not None: 
-                print(message.content)
+            final_content = message.content or ""
             break
+
+    return final_content
 
 def main():
     p = argparse.ArgumentParser()
