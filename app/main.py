@@ -9,6 +9,7 @@ from openai import OpenAI
 
 API_KEY = os.getenv("OPENROUTER_API_KEY")
 BASE_URL = os.getenv("OPENROUTER_BASE_URL", default="https://openrouter.ai/api/v1")
+MODEL = "anthropic/claude-haiku-4.5"
 
 TOOLS = [
     {
@@ -117,16 +118,23 @@ def build_skills_prompt() -> str:
     )
     return prompt
 
-def load_skill(skill_name: str, args_str: str = "") -> str: 
+def resolve_skill_body(skill_name: str, args_str: str = ""): 
     skill_dir = Path(".claude/skills") / skill_name
     skill_md_path = skill_dir / "SKILL.md"
     if not skill_md_path.is_file(): 
         return f"Skill not found: {skill_name}"
-    _, body = parse_skill_md(skill_md_path)
+    fm, body = parse_skill_md(skill_md_path)
     args_tokens = args_str.split() if args_str else []
     for idx, token in enumerate(args_tokens): 
         body = body.replace(f"$ARGUMENTS[{idx}]", token).replace(f"${idx}", token)
     resolved_body = body.replace("$ARGUMENTS", args_str)
+    return fm, resolved_body, skill_dir
+
+def load_skill(skill_name: str, args_str: str = "") -> str: 
+    loaded = resolve_skill_body(skill_name, args_str)
+    if loaded is None: 
+        return f"Skill not found: {skill_name}"
+    _, resolved_body, skill_dir = loaded
     header = (
         f"Skill: {skill_name} (located at {skill_dir})\n"
         "Paths in the instructions below are relative to that folder. \n\n"
@@ -153,42 +161,13 @@ def run_bash(command: str, timeout: int = 60) -> str:
         return f"Command exited with status {process.returncode}.\n{output}".strip()
     return output
 
-def main():
-    p = argparse.ArgumentParser()
-    p.add_argument("-p", required=True)
-    args = p.parse_args()
-
-    if not API_KEY:
-        raise RuntimeError("OPENROUTER_API_KEY is not set")
-
-    user_prompt = args.p
-    tokens = user_prompt.split()
-    invoked = []
-
-    i=0
-    while i < len(tokens) and tokens[i].startswith("/"): 
-        skill_name = tokens[i][1:]
-        skill_md_path = Path(".claude/skills") / skill_name / "SKILL.md"
-        if not skill_md_path.is_file(): 
-            break
-        invoked.append(skill_name)
-        i += 1
-    args_str = " ".join(tokens[i:])
-
-    client = OpenAI(api_key=API_KEY, base_url=BASE_URL)
-    messages = [{"role": "system", "content": build_skills_prompt()}]
-    if invoked: 
-        for skill_name in invoked: 
-            messages.append({"role": "user", "content": load_skill(skill_name, args_str)})
-    else: 
-        messages.append({"role": "user", "content": user_prompt})
-
+def run_agent_loop(client, messages, tools) -> str: 
+    final_content = ""
     while True: 
-        chat = client.chat.completions.create(
-            model="anthropic/claude-haiku-4.5",
-            messages=messages,
-            tools=TOOLS,
-        )
+        kwargs = {"model": MODEL, "messages": messages}
+        if tools is not None: 
+            kwargs["tools"] = tools
+        chat = client.chat.completions.create(**kwargs)
 
         if not chat.choices or len(chat.choices) == 0:
             raise RuntimeError("no choices in response")
@@ -249,7 +228,19 @@ def main():
                          "content": result}
                     )
                 elif name == "Skill": 
-                    result = load_skill(tc_args["name"], tc_args.get("args", ""))
+                    skill_name = tc_args["name"]
+                    args_str = tc_args.get("args", "")
+                    loaded = resolve_skill_body(skill_name, args_str)
+                    if loaded is None: 
+                        result = f"Skill not found: {skill_name}"
+                    else: 
+                        fm, resolved_body, _ = loaded
+                        if fm.get("context") == "fork": 
+                            subagent_messages = [{"role": "user", "content": resolved_body}]
+                            subagent_answer = run_agent_loop(client, subagent_messages, tools=TOOLS)
+                            result = f"Skill {skill_name} ran in a separate context and returned: {subagent_answer}"
+                        else: 
+                            result = load_skill(skill_name, args_str)
                     messages.append(
                         {"role": "tool", 
                          "tool_call_id": tc.id, 
@@ -266,6 +257,36 @@ def main():
             if message.content is not None: 
                 print(message.content)
             break
+
+def main():
+    p = argparse.ArgumentParser()
+    p.add_argument("-p", required=True)
+    args = p.parse_args()
+
+    if not API_KEY:
+        raise RuntimeError("OPENROUTER_API_KEY is not set")
+
+    user_prompt = args.p
+    tokens = user_prompt.split()
+    invoked = []
+
+    i=0
+    while i < len(tokens) and tokens[i].startswith("/"): 
+        skill_name = tokens[i][1:]
+        skill_md_path = Path(".claude/skills") / skill_name / "SKILL.md"
+        if not skill_md_path.is_file(): 
+            break
+        invoked.append(skill_name)
+        i += 1
+    args_str = " ".join(tokens[i:])
+
+    client = OpenAI(api_key=API_KEY, base_url=BASE_URL)
+    messages = [{"role": "system", "content": build_skills_prompt()}]
+    if invoked: 
+        for skill_name in invoked: 
+            messages.append({"role": "user", "content": load_skill(skill_name, args_str)})
+    else: 
+        messages.append({"role": "user", "content": user_prompt})
 
 
 if __name__ == "__main__":
