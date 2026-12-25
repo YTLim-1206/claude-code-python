@@ -6,6 +6,7 @@ import subprocess
 from pathlib import Path
 
 from openai import OpenAI
+from lsp_client import LSPClient
 
 API_KEY = os.getenv("OPENROUTER_API_KEY")
 BASE_URL = os.getenv("OPENROUTER_BASE_URL", default="https://openrouter.ai/api/v1")
@@ -79,6 +80,37 @@ TOOLS = [
                 "name": { "type": "string", "description": "The name of the skill to use" },
                 "args": { "type": "string", "description": "Optional arguments for the skill" }
                 }
+            }
+        }
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "LSP",
+            "description": "Returns the file, line, and character where a symbol is defined.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "operation": {
+                        "type": "string",
+                        "enum": ["goToDefinition"]
+                    },
+                    "filePath": {
+                        "type": "string",
+                        "description": "Absolute path, or a path relative to the agent's current working directory."
+                    },
+                    "line": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "description": "1-based line number of the symbol."
+                    },
+                    "character": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "description": "1-based character offset in UTF-16 code units (same as character count for ASCII)."
+                    }
+                },
+                "required": ["operation", "filePath", "line", "character"]
             }
         }
     },
@@ -246,12 +278,18 @@ def run_agent_loop(client, messages, tools) -> str:
                          "tool_call_id": tc.id, 
                          "content": result}
                     )
+                elif name == "LSP": 
+                    messages.append(
+                        {"role": "tool", 
+                         "tool_call_id": tc.id, 
+                         "content": "LSP is not implemented yet"}
+                    )
                 else: 
                     messages.append(
                         {"role": "tool", 
                          "tool_call_id": tc.id, 
                          "content": f"Unknown tool: {name}"}
-                                    )
+                    )
         else: 
             messages.append(message_dict)
             final_content = message.content or ""
@@ -280,6 +318,10 @@ def main():
         invoked.append(skill_name)
         i += 1
     args_str = " ".join(tokens[i:])
+
+    lsp_client = LSPClient.from_environment()
+    if lsp_client: 
+        print("LSP client connected", file=sys.stderr)
 
     client = OpenAI(api_key=API_KEY, base_url=BASE_URL)
     messages = [{"role": "system", "content": build_skills_prompt()}]
