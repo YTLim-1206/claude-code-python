@@ -4,6 +4,7 @@ import sys
 import json
 import subprocess
 from pathlib import Path
+from urllib.parse import urlparse, unquote
 
 from openai import OpenAI
 from app.lsp_client import LSPClient
@@ -116,6 +117,18 @@ TOOLS = [
     },
 ]
 
+def to_one_based(result): 
+    if not result: 
+        return "No definition found"
+    locations = result if isinstance(result, list) else [result]
+    out = []
+    for loc in locations: 
+        target_uri = loc.get("uri")
+        range = loc.get("range")
+        path = os.path.relpath(unquote(urlparse(target_uri).path))
+        out.append(f"{path}:{range['start']['line'] + 1}:{range['start']['character'] + 1}")
+    return "\n".join(out)
+
 def parse_skill_md(path: Path) -> tuple[dict[str, str], str]: 
     text = path.read_text()
     if not text.startswith("---"): 
@@ -193,7 +206,8 @@ def run_bash(command: str, timeout: int = 60) -> str:
         return f"Command exited with status {process.returncode}.\n{output}".strip()
     return output
 
-def run_agent_loop(client, messages, tools) -> str: 
+def run_agent_loop(client, messages, tools, lsp_client=None) -> str: 
+    opened_uris = set()
     final_content = ""
     while True: 
         kwargs = {"model": MODEL, "messages": messages}
@@ -279,10 +293,42 @@ def run_agent_loop(client, messages, tools) -> str:
                          "content": result}
                     )
                 elif name == "LSP": 
+                    if lsp_client is None: 
+                        result = "LSP client is not available"
+                    else: 
+                        path = Path(tc_args["filePath"]).resolve()
+                        uri = path.as_uri()
+                        if uri not in opened_uris: 
+                            lsp_client.call(
+                                "notify",
+                                {
+                                    "method": "textDocument/didOpen",
+                                    "params": {
+                                        "textDocument": {
+                                            "uri": uri,
+                                            "languageId": "python",
+                                            "version": 1,
+                                            "text": path.read_text()
+                                        }
+                                    }
+                                }
+                            )
+                            opened_uris.add(uri)
+                        res = lsp_client.call(
+                            "request", 
+                            {
+                                "method": "textDocument/definition",
+                                "params": {
+                                    "textDocument": {"uri": uri},
+                                    "position": {"line": tc_args["line"] -1, "character": tc_args["character"] -1}
+                                }
+                            }
+                        )
+                        result = to_one_based(res)
                     messages.append(
                         {"role": "tool", 
                          "tool_call_id": tc.id, 
-                         "content": "LSP is not implemented yet"}
+                         "content": result}
                     )
                 else: 
                     messages.append(
@@ -331,7 +377,7 @@ def main():
     else: 
         messages.append({"role": "user", "content": user_prompt})
 
-    final_output = run_agent_loop(client, messages, tools=TOOLS)
+    final_output = run_agent_loop(client, messages, tools=TOOLS, lsp_client=lsp_client)
     if final_output: 
         print(final_output)
 
